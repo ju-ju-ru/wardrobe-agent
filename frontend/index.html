@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>衣櫃管家 AI Agent</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <h1>👗 衣櫃管家 AI Agent</h1>
+    <p class="subtitle">最大化每件衣服的利用率，告別出門前的穿搭焦慮</p>
+    <nav class="tab-nav">
+      <button class="tab-btn active" data-tab="profile-tab">1. 個人檔案與喜好</button>
+      <button class="tab-btn" data-tab="wardrobe-tab">2. 數位化衣櫃 (Step 3)</button>
+      <button class="tab-btn" data-tab="similarity-tab">3. 購物防呆預警 (Step 4)</button>
+      <button class="tab-btn" data-tab="outfit-tab">4. 今日與指定穿搭 (Step 5)</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- 分頁 1：個人資料、身形數據化與穿搭喜好 -->
+    <section id="profile-tab" class="tab-content active">
+      <div class="grid-two-cols">
+        <!-- 左側卡片：身形數據化分析 -->
+        <div class="card">
+          <h2>📏 身形數據化分析</h2>
+          <p class="hint">上傳全身照並回答簡單問題，讓 AI 為您建立專屬穿衣揚長避短守則。</p>
+
+          <form id="body-form">
+            <div class="form-group">
+              <label>上傳全身照（選填，正面站立最準確）</label>
+              <input type="file" id="full_body_photo" accept="image/*" />
+              <div id="body-photo-preview" class="photo-preview"></div>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group">
+                <label>性別</label>
+                <select id="body_gender">
+                  <option value="女性">女性</option>
+                  <option value="男性">男性</option>
+                  <option value="中性/其他">中性/其他</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>身高 (cm)</label>
+                <input type="number" id="height_cm" placeholder="例如：160" />
+              </div>
+              <div class="form-group">
+                <label>體重 (kg)</label>
+                <input type="number" id="weight_kg" placeholder="例如：52" />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>肩膀與臀部寬度比較</label>
+              <select id="shoulder_hip_ratio">
+                <option value="臀部明顯比肩膀寬">臀部明顯比肩膀寬</option>
+                <option value="肩臀差不多寬" selected>肩臀差不多寬</option>
+                <option value="肩膀明顯比臀部寬">肩膀明顯比臀部寬</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label>腰線明顯程度</label>
+              <select id="waist_definition">
+                <option value="腰線非常明顯（腰細）">腰線非常明顯（腰細）</option>
+                <option value="腰線普通" selected>腰線普通</option>
+                <option value="腰部較無曲線或偏圓潤">腰部較無曲線或偏圓潤</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label>最想修飾的部位（選填）</label>
+              <input type="text" id="concern_areas" placeholder="例如：假胯寬、小腹、手臂肉、五五身" />
+            </div>
+
+            <button type="submit" class="btn primary-btn" id="analyze-body-btn">
+              ✨ 開始 AI 身形分析
+            </button>
+          </form>
+
+          <!-- 身形分析結果顯示區 -->
+          <div id="body-result-box" class="result-box hidden">
+            <div class="badge" id="result-body-shape">尚未分析</div>
+            <p id="result-body-report"></p>
+          </div>
+        </div>
+
+        <!-- 右側卡片：基本資料與穿搭喜好（建立 & 修改） -->
+        <div class="card">
+          <h2>🎨 穿搭喜好設定（可隨時修改）</h2>
+          <p class="hint">設定您的穿衣風格與避雷清單，AI 推薦穿搭時會自動過濾。</p>
+
+          <form id="preferences-form">
+            <div class="form-row">
+              <div class="form-group">
+                <label>暱稱</label>
+                <input type="text" id="pref_name" value="預設使用者" required />
+              </div>
+              <div class="form-group">
+                <label>所在城市（自動抓取天氣用）</label>
+                <select id="pref_city">
+                  <option value="台北市">台北市</option>
+                  <option value="新北市">新北市</option>
+                  <option value="桃園市">桃園市</option>
+                  <option value="台中市">台中市</option>
+                  <option value="台南市">台南市</option>
+                  <option value="高雄市">高雄市</option>
+                  <option value="屏東縣" selected>屏東縣</option>
+                  <option value="花蓮縣">花蓮縣</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>1. 核心穿衣風格（可複選）</label>
+              <div class="chip-group" id="styles-chips">
+                <label class="chip"><input type="checkbox" value="簡約休閒" /><span>簡約休閒</span></label>
+                <label class="chip"><input type="checkbox" value="韓系溫柔" /><span>韓系溫柔</span></label>
+                <label class="chip"><input type="checkbox" value="日系工裝" /><span>日系工裝</span></label>
+                <label class="chip"><input type="checkbox" value="正式商務" /><span>正式商務</span></label>
+                <label class="chip"><input type="checkbox" value="歐美率性" /><span>歐美率性</span></label>
+                <label class="chip"><input type="checkbox" value="運動機能" /><span>運動機能</span></label>
+                <label class="chip"><input type="checkbox" value="復古文青" /><span>復古文青</span></label>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>2. 偏好色系（可複選）</label>
+              <div class="chip-group" id="colors-chips">
+                <label class="chip"><input type="checkbox" value="黑白灰" /><span>黑白灰</span></label>
+                <label class="chip"><input type="checkbox" value="大地奶茶色" /><span>大地奶茶色</span></label>
+                <label class="chip"><input type="checkbox" value="莫蘭迪低飽和" /><span>莫蘭迪低飽和</span></label>
+                <label class="chip"><input type="checkbox" value="牛仔丹寧藍" /><span>牛仔丹寧藍</span></label>
+                <label class="chip"><input type="checkbox" value="高飽和亮色" /><span>高飽和亮色</span></label>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>3. 避雷單品或禁忌色（可複選）</label>
+              <div class="chip-group" id="avoid-chips">
+                <label class="chip avoid"><input type="checkbox" value="螢光色" /><span>不穿螢光色</span></label>
+                <label class="chip avoid"><input type="checkbox" value="短裙/短褲" /><span>不穿短裙/短褲</span></label>
+                <label class="chip avoid"><input type="checkbox" value="高跟鞋" /><span>不穿高跟鞋</span></label>
+                <label class="chip avoid"><input type="checkbox" value="緊身衣褲" /><span>不穿緊身衣褲</span></label>
+                <label class="chip avoid"><input type="checkbox" value="碎花圖案" /><span>不愛碎花圖案</span></label>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>4. 穿衣習慣與舒適度備註</label>
+              <textarea id="comfort_notes" rows="3" placeholder="例如：非常怕冷需要洋蔥式穿搭、上課或通勤需要方便走路的鞋子..."></textarea>
+            </div>
+
+            <button type="submit" class="btn success-btn">💾 儲存個人資料與穿搭喜好</button>
+            <span id="pref-save-msg" class="save-msg"></span>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- 預留給後續步驟的分頁 -->
+<!-- 分頁 2：數位化衣櫃 -->
+    <section id="wardrobe-tab" class="tab-content">
+      <!-- 上方：拍照上傳建檔區 -->
+      <div class="card" style="margin-bottom: 20px;">
+        <h2>📸 新增衣物到數位衣櫃</h2>
+        <p class="hint">上傳單件衣物照片，AI 會自動識別品項、色系、版型與厚薄度並分類建檔。</p>
+
+        <form id="wardrobe-upload-form" class="upload-bar">
+          <input type="file" id="clothing_photo" accept="image/*" required />
+          <button type="submit" class="btn primary-btn" id="upload-cloth-btn" style="max-width: 240px;">
+            🤖 AI 辨識並放入衣櫃
+          </button>
+        </form>
+        <div id="cloth-upload-status" class="save-msg" style="text-align: left;"></div>
+      </div>
+
+      <!-- 下方：衣櫃分類篩選與衣物卡片牆 -->
+      <div class="card">
+        <div class="wardrobe-header">
+          <h2>👗 我的數位衣櫃 (<span id="wardrobe-count">0</span> 件)</h2>
+          <div class="filter-bar" id="wardrobe-filters">
+            <button class="filter-btn active" data-cat="全部">全部</button>
+            <button class="filter-btn" data-cat="上衣">上衣</button>
+            <button class="filter-btn" data-cat="下身">下身</button>
+            <button class="filter-btn" data-cat="連身裝">連身裝</button>
+            <button class="filter-btn" data-cat="外套">外套</button>
+            <button class="filter-btn" data-cat="鞋子">鞋子</button>
+            <button class="filter-btn" data-cat="配件">配件</button>
+          </div>
+        </div>
+
+        <div id="wardrobe-grid" class="wardrobe-grid">
+          <!-- 動態載入衣物卡片 -->
+        </div>
+      </div>
+    </section>
+    <!-- 分頁 3：購物防呆預警 -->
+    <section id="similarity-tab" class="tab-content">
+      <div class="card" style="margin-bottom: 20px;">
+        <h2>🛍️ 購物防呆預警（避免重複購買）</h2>
+        <p class="hint">逛街或看網拍心動時，上傳商品照片<strong>或</strong>直接輸入文字描述，AI 會自動比對你衣櫃裡是否已有類似款式！</p>
+
+        <form id="similarity-form">
+          <div class="grid-two-cols" style="margin-bottom: 16px;">
+            <div class="form-group">
+              <label>方式 A：輸入文字描述（可單獨使用）</label>
+              <input
+                type="text"
+                id="target_text_desc"
+                placeholder="例如：紅色、毛衣、貼身 或 黑色寬鬆西裝外套"
+              />
+            </div>
+
+            <div class="form-group">
+              <label>方式 B：上傳想買的衣服照片／網拍截圖（選填）</label>
+              <input type="file" id="target_photo" accept="image/*" />
+              <div id="target-photo-preview" class="photo-preview"></div>
+            </div>
+          </div>
+
+          <button type="submit" class="btn primary-btn" id="check-sim-btn">
+            🔍 立即檢查衣櫃有沒有類似款
+          </button>
+        </form>
+      </div>
+
+      <!-- 比對結果顯示區 -->
+      <div id="similarity-result-area" class="hidden">
+        <div id="alert-banner" class="alert-banner">
+          <div class="alert-header">
+            <span id="alert-badge" class="alert-badge">預警狀態</span>
+            <span id="target-parsed-summary" class="parsed-tag"></span>
+          </div>
+          <p id="ai-purchase-advice" style="margin: 10px 0 0; font-size: 0.98rem;"></p>
+        </div>
+
+        <div class="card" style="margin-top: 20px;">
+          <h3>👚 衣櫃中已有的相似單品 (<span id="similar-count">0</span> 件)</h3>
+          <div id="similar-items-grid" class="wardrobe-grid"></div>
+        </div>
+      </div>
+    </section>
+    <!-- 分頁 4：今日與指定穿搭 -->
+    <section id="outfit-tab" class="tab-content">
+      <div class="card">
+        <h2>4 & 5. 今日天氣穿搭推薦與指定單品搭配</h2>
+        <p class="hint">結合即時天氣、今日行程與您的身形喜好，從現有衣櫃挑選最佳穿搭（支援指定必穿單品或參考圖平替）。</p>
+
+        <!-- 即時天氣顯示列 -->
+        <div class="weather-banner" style="background: #eef6ff; padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center;">
+          <div>
+            <strong>🌤️ 目前即時天氣：</strong>
+            <span id="weather-display">正在讀取即時氣象資訊...</span>
+          </div>
+          <button type="button" class="filter-btn" onclick="loadWeather()">🔄 重新整理天氣</button>
+        </div>
+
+        <!-- 穿搭條件表單 -->
+        <form id="outfit-form" onsubmit="generateOutfits(event)">
+          <!-- 第 4 項：今日行程 -->
+          <div class="form-group">
+            <label for="schedule-input">📅 今日行程／場合（必填）</label>
+            <input type="text" id="schedule-input" placeholder="例如：學校上課通勤、咖啡廳報告、正式面試、戶外約會" value="學校上課通勤" required />
+          </div>
+
+          <!-- 第 5 項 A：指定必穿單品 -->
+          <div class="form-group">
+            <label for="anchor-item-select">🎯 【指定單品】今天一定要穿哪件衣服？（選填）</label>
+            <select id="anchor-item-select">
+              <option value="">不指定（由 AI 自由發揮並優先消耗閒置衣物）</option>
+            </select>
+          </div>
+
+          <!-- 第 5 項 B：靈感參考穿搭圖 -->
+          <div class="form-group">
+            <label for="reference-photo-input">📸 【靈感參考圖】上傳喜歡的穿搭照，從現有衣櫃平替還原（選填）</label>
+            <input type="file" id="reference-photo-input" accept="image/*" />
+          </div>
+
+          <button type="submit" class="btn primary-btn" id="btn-generate-outfit">
+            🪄 立即為我搭配今日穿搭方案
+          </button>
+        </form>
+
+        <!-- AI 推薦結果顯示區 -->
+        <div id="outfit-results" style="margin-top: 24px;"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
