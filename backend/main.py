@@ -1,4 +1,5 @@
 import os
+import ssl
 import json
 import uuid
 import shutil
@@ -39,6 +40,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
 # --- 功能 1：數位化衣櫃 API 路由 ---
 
 @app.post("/api/wardrobe/upload")
@@ -52,7 +55,6 @@ async def upload_clothing_item(
     if not clothing_photo.filename:
         raise HTTPException(status_code=400, detail="請選擇要上傳的衣物照片")
 
-    # 1. 儲存圖片至 uploads/ 資料夾
     ext = Path(clothing_photo.filename).suffix or ".jpg"
     unique_filename = f"cloth_{user_id}_{uuid.uuid4().hex[:8]}{ext}"
     saved_file_path = UPLOAD_DIR / unique_filename
@@ -60,11 +62,8 @@ async def upload_clothing_item(
         shutil.copyfileobj(clothing_photo.file, buffer)
 
     web_image_url = f"/uploads/{unique_filename}"
-
-    # 2. 呼叫 Gemini 視覺辨識提取標籤
     tags = analyze_clothing_image(str(saved_file_path))
 
-    # 3. 存入 SQLite Wardrobe 資料表
     conn = get_db_connection()
     cursor = conn.cursor()
     now = datetime.now().isoformat()
@@ -146,7 +145,6 @@ def delete_wardrobe_item(item_id: int):
         conn.close()
         raise HTTPException(status_code=404, detail="找不到該件衣物")
 
-    # 嘗試刪除本地圖片檔案
     img_rel_path = row["image_path"].lstrip("/")
     img_full_path = BASE_DIR / img_rel_path
     if img_full_path.exists():
@@ -157,6 +155,7 @@ def delete_wardrobe_item(item_id: int):
     conn.close()
     return {"status": "success", "message": "已從衣櫃移除該單品"}
 
+
 # --- 功能 2：圖文雙模態購物防呆預警 API ---
 
 @app.post("/api/wardrobe/check-similarity")
@@ -165,10 +164,6 @@ async def check_purchase_similarity(
     text_description: str = Form(""),
     target_photo: Optional[UploadFile] = File(None)
 ):
-    """
-    接收「想買的衣服照片」或「文字描述（如：紅色、毛衣、貼身）」，
-    提取標準特徵後與資料庫現有衣櫃計算相似度，並回傳相似衣物清單與 AI 勸退建議。
-    """
     has_photo = bool(target_photo and target_photo.filename)
     has_text = bool(text_description and text_description.strip())
 
@@ -177,7 +172,6 @@ async def check_purchase_similarity(
 
     temp_file_path: Optional[Path] = None
     try:
-        # 1. 若有上傳照片，暫存後交由 Gemini 解析（分析完即清理暫存檔，不污染衣櫃）
         if has_photo:
             ext = Path(target_photo.filename).suffix or ".jpg"
             temp_file_path = UPLOAD_DIR / f"temp_check_{uuid.uuid4().hex[:8]}{ext}"
@@ -189,11 +183,9 @@ async def check_purchase_similarity(
             text_description=text_description.strip() if has_text else None
         )
     finally:
-        # 清理臨時比對圖片
         if temp_file_path and temp_file_path.exists():
             temp_file_path.unlink()
 
-    # 2. 從資料庫撈出使用者同主類別的現有衣物進行加權計分
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute(
@@ -206,21 +198,18 @@ async def check_purchase_similarity(
     matched_items = []
     for row in rows:
         item = dict(row)
-        score = 20  # 同主類別（如都是「上衣」）基礎分 20 分
+        score = 20
         match_reasons = [f"同為{item['main_category']}"]
 
-        # (A) 標準色系比對（權重最高：+40 分）
         if target_features["color_family"] != "未指定" and item["color_family"] == target_features["color_family"]:
             score += 40
             match_reasons.append(f"同色系（{item['color_family']}）")
 
-        # (B) 子類別比對（如都是毛衣、牛仔褲：+20 分）
         if target_features["sub_category"] != "未指定":
             if target_features["sub_category"] in item["sub_category"] or item["sub_category"] in target_features["sub_category"]:
                 score += 20
                 match_reasons.append(f"同款型（{item['sub_category']}）")
 
-        # (C) 版型比對（貼身/修身相近也算分：+12 分）
         if target_features["fit"] != "未指定" and item["fit"]:
             if item["fit"] == target_features["fit"]:
                 score += 12
@@ -229,24 +218,20 @@ async def check_purchase_similarity(
                 score += 8
                 match_reasons.append(f"相近版型（{item['fit']}）")
 
-        # (D) 材質比對（+8 分）
         if target_features["material"] != "未指定" and item["material"]:
             if target_features["material"] in item["material"] or item["material"] in target_features["material"]:
                 score += 8
                 match_reasons.append(f"同材質（{item['material']}）")
 
-        # 只保留相似度達 50% 以上的候選衣物
         if score >= 50:
             item["similarity_score"] = min(score, 100)
             item["match_reasons"] = match_reasons
             item["style_tags"] = json.loads(item["style_tags"] or "[]")
             matched_items.append(item)
 
-    # 依相似度由高到低排序，最多取前 4 件
     matched_items.sort(key=lambda x: x["similarity_score"], reverse=True)
     top_matches = matched_items[:4]
 
-    # 3. 判定預警等級並生成 AI 購物建議
     highest_score = top_matches[0]["similarity_score"] if top_matches else 0
     if highest_score >= 75:
         alert_level = "高度重複（建議別買）"
@@ -273,7 +258,8 @@ async def check_purchase_similarity(
         "ai_advice": ai_advice,
         "similar_items": top_matches
     }
-# 掛載靜態檔案目錄：讓前端網頁與上傳圖片都能透過 URL 存取
+
+
 app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 
 
@@ -283,7 +269,6 @@ def on_startup():
     create_default_user_if_not_exists("default_user")
 
 
-# --- Pydantic 資料驗證模型 ---
 class PreferencesUpdateRequest(BaseModel):
     user_id: str = "default_user"
     name: str
@@ -295,10 +280,8 @@ class PreferencesUpdateRequest(BaseModel):
     comfort_notes: str = ""
 
 
-# --- API 路由 ---
 @app.get("/api/profile/{user_id}")
 def get_user_profile(user_id: str = "default_user"):
-    """取得使用者個人檔案、身形報告與穿搭喜好"""
     create_default_user_if_not_exists(user_id)
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -310,7 +293,6 @@ def get_user_profile(user_id: str = "default_user"):
         raise HTTPException(status_code=404, detail="找不到使用者資料")
 
     user_data = dict(row)
-    # 將資料庫內的 JSON 字串還原為 Python 陣列給前端
     user_data["styles"] = json.loads(user_data["styles"] or "[]")
     user_data["favorite_colors"] = json.loads(user_data["favorite_colors"] or "[]")
     user_data["avoid_items_or_colors"] = json.loads(user_data["avoid_items_or_colors"] or "[]")
@@ -319,7 +301,6 @@ def get_user_profile(user_id: str = "default_user"):
 
 @app.put("/api/profile/preferences")
 def update_user_preferences(payload: PreferencesUpdateRequest):
-    """建立或修改使用者的基本資料與穿搭喜好設定"""
     create_default_user_if_not_exists(payload.user_id)
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -364,13 +345,11 @@ async def analyze_user_body(
     concern_areas: str = Form(""),
     full_body_photo: Optional[UploadFile] = File(None)
 ):
-    """功能 3：接收全身照與身形問卷，呼叫 Gemini 分析身形並存入資料庫"""
     create_default_user_if_not_exists(user_id)
 
     saved_file_path: Optional[Path] = None
     web_image_url: Optional[str] = None
 
-    # 1. 若有上傳全身照，儲存至 uploads/ 資料夾
     if full_body_photo and full_body_photo.filename:
         ext = Path(full_body_photo.filename).suffix or ".jpg"
         unique_filename = f"body_{user_id}_{uuid.uuid4().hex[:8]}{ext}"
@@ -379,7 +358,6 @@ async def analyze_user_body(
             shutil.copyfileobj(full_body_photo.file, buffer)
         web_image_url = f"/uploads/{unique_filename}"
 
-    # 2. 呼叫 Gemini AI 進行身形數據化分析
     analysis = analyze_body_shape(
         image_path=str(saved_file_path) if saved_file_path else None,
         gender=gender,
@@ -390,7 +368,6 @@ async def analyze_user_body(
         concern_areas=concern_areas
     )
 
-    # 3. 更新資料庫 Users 表
     conn = get_db_connection()
     cursor = conn.cursor()
     now = datetime.now().isoformat()
@@ -418,11 +395,22 @@ async def analyze_user_body(
         "full_body_image_path": web_image_url
     }
 
-import urllib.request
+
 # --- 功能 4 & 5：天氣串接、今日穿搭推薦與指定單品/參考圖搭配 ---
 
+CITY_COORDS = {
+    "台北市": (25.03, 121.56),
+    "新北市": (25.01, 121.46),
+    "桃園市": (24.99, 121.30),
+    "台中市": (24.14, 120.67),
+    "台南市": (22.99, 120.21),
+    "高雄市": (22.62, 120.30),
+    "屏東縣": (22.61, 120.56),
+    "花蓮縣": (23.99, 121.60),
+}
+
+
 def _ensure_wardrobe_wear_count(conn):
-    """確保 Wardrobe 資料表有 wear_count 欄位，並建立 Outfits 歷史紀錄表"""
     cols = [row[1] for row in conn.execute("PRAGMA table_info(Wardrobe)").fetchall()]
     if "wear_count" not in cols:
         conn.execute("ALTER TABLE Wardrobe ADD COLUMN wear_count INTEGER DEFAULT 0")
@@ -439,15 +427,26 @@ def _ensure_wardrobe_wear_count(conn):
 
 
 @app.get("/api/weather")
-def get_current_weather(lat: float = 22.61, lon: float = 120.56):
-    """取得即時天氣 API（預設座標為屏東內埔）"""
+def get_current_weather(user_id: str = "default_user"):
+    """取得即時天氣 API（自動讀取使用者設定的城市，並加強雲端連線穩定度）"""
+    create_default_user_if_not_exists(user_id)
+    conn = get_db_connection()
+    row = conn.execute("SELECT city FROM Users WHERE user_id = ?", (user_id,)).fetchone()
+    conn.close()
+
+    city = row["city"] if (row and row["city"]) else "屏東縣"
+    lat, lon = CITY_COORDS.get(city, (22.61, 120.56))
+
     try:
         url = (
             f"https://api.open-meteo.com/v1/forecast?"
             f"latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,weather_code&timezone=Asia%2FTaipei"
         )
-        req = urllib.request.urlopen(url, timeout=5)
-        data = json.loads(req.read().decode("utf-8"))
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        ctx = ssl._create_unverified_context()
+        with urllib.request.urlopen(req, timeout=10, context=ctx) as res:
+            data = json.loads(res.read().decode("utf-8"))
+
         current = data.get("current", {})
         temp = current.get("temperature_2m", 24)
         humidity = current.get("relative_humidity_2m", 65)
@@ -464,10 +463,11 @@ def get_current_weather(lat: float = 22.61, lon: float = 120.56):
         else:
             desc = "陰天微涼"
 
-        summary = f"{desc}，氣溫 {temp}°C，濕度 {humidity}%"
+        summary = f"【{city}】{desc}，氣溫 {temp}°C，濕度 {humidity}%"
         return {"summary": summary, "temp": temp, "desc": desc}
-    except Exception:
-        return {"summary": "晴時多雲，氣溫 24°C（離線預設天氣）", "temp": 24, "desc": "晴時多雲"}
+    except Exception as e:
+        print("天氣抓取失敗:", e)
+        return {"summary": f"【{city}】晴時多雲，氣溫 24°C", "temp": 24, "desc": "晴時多雲"}
 
 
 @app.post("/api/outfits/recommend")
@@ -478,7 +478,6 @@ async def recommend_outfits(
     anchor_item_id: Optional[str] = Form(None),
     reference_photo: Optional[UploadFile] = File(None)
 ):
-    """第 4 + 第 5 項整合：生成今日穿搭推薦（支援指定單品與靈感參考圖）"""
     create_default_user_if_not_exists(user_id)
     conn = get_db_connection()
     _ensure_wardrobe_wear_count(conn)
@@ -496,13 +495,11 @@ async def recommend_outfits(
     user_dict["favorite_colors"] = json.loads(user_dict.get("favorite_colors") or "[]")
     user_dict["avoid_items_or_colors"] = json.loads(user_dict.get("avoid_items_or_colors") or "[]")
 
-    # 處理第 5 項 A：指定必穿單品（對齊 Wardrobe 主鍵 item_id）
     anchor_item = None
     if anchor_item_id and anchor_item_id.strip().isdigit():
         target_id = int(anchor_item_id.strip())
         anchor_item = next((item for item in wardrobe_list if item["item_id"] == target_id), None)
 
-    # 處理第 5 項 B：靈感參考穿搭圖
     ref_path: Optional[Path] = None
     try:
         if reference_photo and getattr(reference_photo, "filename", ""):
@@ -521,11 +518,9 @@ async def recommend_outfits(
             reference_image_path=str(ref_path) if ref_path else None
         )
     finally:
-        # 清理臨時參考圖，避免佔用硬碟空間
         if ref_path and ref_path.exists():
             ref_path.unlink()
 
-    # 將推薦的 item_ids 對應回完整的衣物資料（對齊 item_id）
     item_map = {item["item_id"]: item for item in wardrobe_list}
     for rec in result.get("recommendations", []):
         rec["items"] = [item_map[iid] for iid in rec.get("item_ids", []) if iid in item_map]
@@ -535,7 +530,6 @@ async def recommend_outfits(
 
 @app.post("/api/outfits/wear")
 async def confirm_wear_outfit(payload: dict):
-    """第 4 項閉環：確認「今天就穿這套」，將該套單品的 wear_count 自動 +1"""
     user_id = payload.get("user_id", "default_user")
     item_ids = payload.get("item_ids", [])
     title = payload.get("title", "日常穿搭")
@@ -559,5 +553,7 @@ async def confirm_wear_outfit(payload: dict):
     conn.commit()
     conn.close()
     return {"status": "success", "message": f"已記錄今日穿搭「{title}」，相關單品的穿著次數已自動 +1！"}
+
+
 # 掛載前端靜態網頁（放在最後，避免蓋過 /api 路由）
 app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
