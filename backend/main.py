@@ -397,6 +397,9 @@ async def analyze_user_body(
 
 
 # --- 功能 4 & 5：天氣串接、今日穿搭推薦與指定單品/參考圖搭配 ---
+import ssl
+
+# --- 功能 4 & 5：天氣串接、今日穿搭推薦與指定單品/參考圖搭配 ---
 
 CITY_COORDS = {
     "台北市": (25.03, 121.56),
@@ -411,24 +414,16 @@ CITY_COORDS = {
 
 
 def _ensure_wardrobe_wear_count(conn):
+    """確保 Wardrobe 資料表有 wear_count 欄位"""
     cols = [row[1] for row in conn.execute("PRAGMA table_info(Wardrobe)").fetchall()]
     if "wear_count" not in cols:
         conn.execute("ALTER TABLE Wardrobe ADD COLUMN wear_count INTEGER DEFAULT 0")
-    conn.execute("""
-    CREATE TABLE IF NOT EXISTS Outfits (
-        outfit_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id TEXT NOT NULL,
-        title TEXT,
-        item_ids TEXT,
-        created_at TEXT
-    )
-    """)
     conn.commit()
 
 
 @app.get("/api/weather")
 def get_current_weather(user_id: str = "default_user"):
-    """取得即時天氣 API（自動讀取使用者設定的城市，並加強雲端連線穩定度）"""
+    """取得即時天氣 API（自動讀取使用者設定的城市）"""
     create_default_user_if_not_exists(user_id)
     conn = get_db_connection()
     row = conn.execute("SELECT city FROM Users WHERE user_id = ?", (user_id,)).fetchone()
@@ -478,6 +473,7 @@ async def recommend_outfits(
     anchor_item_id: Optional[str] = Form(None),
     reference_photo: Optional[UploadFile] = File(None)
 ):
+    """第 4 + 第 5 項整合：生成今日穿搭推薦（支援指定單品與靈感參考圖）"""
     create_default_user_if_not_exists(user_id)
     conn = get_db_connection()
     _ensure_wardrobe_wear_count(conn)
@@ -530,6 +526,7 @@ async def recommend_outfits(
 
 @app.post("/api/outfits/wear")
 async def confirm_wear_outfit(payload: dict):
+    """第 4 項閉環：確認「今天就穿這套」，將該套單品的 wear_count 自動 +1"""
     user_id = payload.get("user_id", "default_user")
     item_ids = payload.get("item_ids", [])
     title = payload.get("title", "日常穿搭")
@@ -547,8 +544,11 @@ async def confirm_wear_outfit(payload: dict):
         )
 
     conn.execute(
-        "INSERT INTO Outfits (user_id, title, item_ids, created_at) VALUES (?, ?, ?, ?)",
-        (user_id, title, json.dumps(item_ids), datetime.now().isoformat())
+        """
+        INSERT INTO Outfits (user_id, item_ids, recommend_date, occasion, ai_reason, is_accepted, created_at)
+        VALUES (?, ?, ?, ?, ?, 1, ?)
+        """,
+        (user_id, json.dumps(item_ids), datetime.now().strftime("%Y-%m-%d"), title, title, datetime.now().isoformat())
     )
     conn.commit()
     conn.close()
